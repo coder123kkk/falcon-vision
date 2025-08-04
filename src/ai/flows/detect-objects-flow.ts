@@ -18,14 +18,12 @@ const prompt = ai.definePrompt({
   name: 'detectObjectsPrompt',
   input: {schema: DetectObjectsInputSchema},
   output: {schema: DetectObjectsOutputSchema},
-  prompt: `You are an AI model that detects objects in an image. Analyze the provided image and return a list of detected objects with their bounding boxes.
+  prompt: `You are an AI model that detects objects in an image. Analyze the provided image and return a list of detected objects with their bounding boxes. Only detect prominent objects.
 
 Image: {{media url=photoDataUri}}`,
   
   // Use a model that supports object detection.
-  // Note: Not all models have this capability. 
-  // We are using gemini-2.0-flash as a stand-in which may not be specialized for this.
-  // For production, a dedicated object detection model should be used.
+  // We are using gemini-2.0-flash which is optimized for speed.
   model: 'googleai/gemini-2.0-flash',
 });
 

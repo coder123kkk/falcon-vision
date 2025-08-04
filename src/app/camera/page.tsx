@@ -14,6 +14,7 @@ export default function CameraPage() {
   const videoRef = useRef<HTMLVideoElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [isDetecting, setIsDetecting] = useState(false);
+  const [isProcessing, setIsProcessing] = useState(false);
   const [hasCameraPermission, setHasCameraPermission] = useState<boolean | null>(null);
   const [detectedObjects, setDetectedObjects] = useState<DetectedObject[]>([]);
   const { toast } = useToast();
@@ -91,7 +92,9 @@ export default function CameraPage() {
   }, [detectedObjects, drawDetections]);
   
   const captureAndDetect = useCallback(async () => {
-    if (!videoRef.current || !canvasRef.current) return;
+    if (!videoRef.current || isProcessing) return;
+
+    setIsProcessing(true);
 
     const video = videoRef.current;
     const canvas = document.createElement('canvas');
@@ -99,7 +102,10 @@ export default function CameraPage() {
     canvas.height = video.videoHeight;
     const ctx = canvas.getContext('2d');
     
-    if(!ctx) return;
+    if(!ctx) {
+        setIsProcessing(false);
+        return;
+    }
     
     ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
     const dataUri = canvas.toDataURL('image/jpeg');
@@ -112,28 +118,56 @@ export default function CameraPage() {
       }
     } catch (error) {
       console.error("Detection error:", error);
-      // Don't toast every frame
+      // Don't toast every frame to avoid spamming user
+    } finally {
+      setIsProcessing(false);
     }
-  }, [drawDetections]);
+  }, [isProcessing, drawDetections]);
   
   const toggleDetection = () => {
       if(isDetecting) {
           setIsDetecting(false);
           if(detectionInterval.current) {
               clearInterval(detectionInterval.current)
-              detectionInterval.current = undefined;
           }
-          // Clear boxes when stopping
           const canvas = canvasRef.current;
           if(canvas) {
             const ctx = canvas.getContext("2d");
             if(ctx) ctx.clearRect(0,0,canvas.width, canvas.height);
           }
+          setDetectedObjects([]);
       } else {
           setIsDetecting(true);
           setDetectedObjects([]);
-          detectionInterval.current = setInterval(captureAndDetect, 1000); // run every second
+          detectionInterval.current = setInterval(() => {
+            requestAnimationFrame(captureAndDetect);
+          }, 500); // Trigger detection every 500ms if not already processing
       }
+  }
+
+  const getButtonContent = () => {
+    if (isProcessing) {
+      return (
+        <>
+          <Loader2 className="mr-2 h-5 w-5 animate-spin" />
+          Detecting...
+        </>
+      );
+    }
+    if (isDetecting) {
+        return (
+            <>
+              <Scan className="mr-2 h-5 w-5" />
+              Stop Detection
+            </>
+          );
+    }
+    return (
+        <>
+            <Scan className="mr-2 h-5 w-5" />
+            Start Detection
+        </>
+    );
   }
 
   return (
@@ -182,17 +216,7 @@ export default function CameraPage() {
 
           <div className="flex justify-center">
             <Button onClick={toggleDetection} disabled={hasCameraPermission !== true} size="lg">
-              {isDetecting ? (
-                <>
-                  <Loader2 className="mr-2 h-5 w-5 animate-spin" />
-                  Detecting...
-                </>
-              ) : (
-                 <>
-                  <Scan className="mr-2 h-5 w-5" />
-                  {detectionInterval.current ? 'Stop Detection' : 'Start Detection'}
-                 </>
-              )}
+              {getButtonContent()}
             </Button>
           </div>
         </main>
