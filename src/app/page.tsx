@@ -7,7 +7,7 @@ import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { useToast } from "@/hooks/use-toast";
-import { Loader2, ScanSearch, Rocket, Camera } from "lucide-react";
+import { Loader2, ScanSearch, Rocket, Camera, Image as ImageIcon } from "lucide-react";
 import FileUploadArea from "@/components/file-upload-area";
 import { describeImage } from "@/ai/flows/describe-image-flow";
 
@@ -85,15 +85,21 @@ export default function Home() {
             </h1>
           </div>
           <p className="text-muted-foreground max-w-2xl mx-auto">
-            Upload an image to get a description, or use the live camera for object detection.
+            Upload an image to get a description, or use our detection tools.
           </p>
         </header>
         
-        <div className="flex justify-center mb-8">
+        <div className="flex justify-center gap-4 mb-8">
             <Link href="/camera">
                 <Button size="lg" variant="outline">
                     <Camera className="mr-2 h-5 w-5" />
-                    Live Object Detection
+                    Live Detection
+                </Button>
+            </Link>
+             <Link href="/slick-pics">
+                <Button size="lg" variant="outline">
+                    <ImageIcon className="mr-2 h-5 w-5" />
+                    Detect from Image
                 </Button>
             </Link>
         </div>
@@ -101,8 +107,8 @@ export default function Home() {
         <main className="space-y-6">
           <Card>
             <CardHeader>
-              <CardTitle>Upload Image</CardTitle>
-              <CardDescription>Select an image file to analyze for a description.</CardDescription>
+              <CardTitle>Describe an Image</CardTitle>
+              <CardDescription>Select an image file to get a text description.</CardDescription>
             </CardHeader>
             <CardContent>
               <FileUploadArea onFilesChange={handleFileChange} disabled={isLoading} label="Upload Image (.jpg/.png)" />
@@ -125,7 +131,7 @@ export default function Home() {
             </Button>
           </div>
 
-          {fileDataUri && !isLoading && (
+          {fileDataUri && !isLoading && !description &&(
             <Card>
                 <CardHeader>
                     <CardTitle>Uploaded Image</CardTitle>
