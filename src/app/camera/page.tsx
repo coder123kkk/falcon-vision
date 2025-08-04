@@ -8,12 +8,18 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { useToast } from "@/hooks/use-toast";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { ArrowLeft, Video, Loader2 } from "lucide-react";
+import { detectObjects, Detection } from "@/ai/flows/detect-objects-flow";
+import "request-animation-frame";
 
 export default function CameraPage() {
   const videoRef = useRef<HTMLVideoElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [hasCameraPermission, setHasCameraPermission] = useState<boolean | null>(null);
+  const [detections, setDetections] = useState<Detection[]>([]);
+  const [isDetecting, setIsDetecting] = useState(false);
   const { toast } = useToast();
+  const detectionIntervalRef = useRef<NodeJS.Timeout>();
+
 
   useEffect(() => {
     const getCameraPermission = async () => {
@@ -35,46 +41,108 @@ export default function CameraPage() {
     };
 
     getCameraPermission();
-  }, [toast]);
-  
-  useEffect(() => {
-    let animationFrameId: number;
-    if (hasCameraPermission && videoRef.current && canvasRef.current) {
-      const video = videoRef.current;
-      const canvas = canvasRef.current;
-      const ctx = canvas.getContext("2d");
-
-      const drawDetections = () => {
-        if (ctx && video.videoWidth > 0) {
-          canvas.width = video.clientWidth;
-          canvas.height = video.clientHeight;
-
-          ctx.clearRect(0, 0, canvas.width, canvas.height);
-          
-          // Simulate a moving bounding box for demonstration
-          const time = Date.now() / 1000;
-          const x = (Math.sin(time) * 0.4 + 0.5) * canvas.width;
-          const y = (Math.cos(time * 0.8) * 0.4 + 0.5) * canvas.height;
-          const boxSize = canvas.width / 5;
-
-          ctx.strokeStyle = "hsl(var(--primary))";
-          ctx.lineWidth = 4;
-          ctx.strokeRect(x - boxSize/2, y - boxSize/2, boxSize, boxSize);
-
-          ctx.fillStyle = "hsl(var(--primary))";
-          ctx.font = "16px Arial";
-          ctx.fillText("Detecting...", x - boxSize/2, y - boxSize/2 - 5);
-        }
-        animationFrameId = requestAnimationFrame(drawDetections);
-      };
-      drawDetections();
-    }
+    
     return () => {
-      if(animationFrameId) {
-        cancelAnimationFrame(animationFrameId);
+      if (detectionIntervalRef.current) {
+        clearInterval(detectionIntervalRef.current);
       }
     }
+  }, [toast]);
+
+  const captureAndDetect = async () => {
+    if (!videoRef.current || !canvasRef.current || isDetecting) return;
+
+    setIsDetecting(true);
+    const video = videoRef.current;
+    const canvas = document.createElement('canvas');
+    canvas.width = video.videoWidth;
+    canvas.height = video.videoHeight;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+        setIsDetecting(false);
+        return
+    };
+
+    ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+    const dataUri = canvas.toDataURL('image/jpeg');
+
+    try {
+      const result = await detectObjects({ photoDataUri: dataUri });
+      setDetections(result.detections);
+    } catch (error) {
+      console.error("Detection error:", error);
+      toast({
+        title: "Detection Failed",
+        description: "Could not analyze the camera frame.",
+        variant: "destructive",
+      });
+      setDetections([]); // Clear previous detections on error
+    } finally {
+      setIsDetecting(false);
+    }
+  };
+  
+  useEffect(() => {
+    if (hasCameraPermission) {
+        // Start detection loop
+        detectionIntervalRef.current = setInterval(captureAndDetect, 1000); // run every second
+    }
+
+    return () => {
+        if(detectionIntervalRef.current) {
+            clearInterval(detectionIntervalRef.current);
+        }
+    }
   }, [hasCameraPermission]);
+
+
+  useEffect(() => {
+    let animationFrameId: number;
+    const renderDetections = () => {
+        if (canvasRef.current && videoRef.current) {
+            const canvas = canvasRef.current;
+            const ctx = canvas.getContext('2d');
+            const video = videoRef.current;
+
+            if (ctx && video.videoWidth > 0) {
+                canvas.width = video.clientWidth;
+                canvas.height = video.clientHeight;
+
+                ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+                detections.forEach(det => {
+                    const { box, label } = det;
+                    const [x1, y1, x2, y2] = [box.x1 * canvas.width, box.y1 * canvas.height, box.x2 * canvas.width, box.y2 * canvas.height];
+                    const width = x2 - x1;
+                    const height = y2 - y1;
+
+                    // Draw bounding box
+                    ctx.strokeStyle = "hsl(var(--primary))";
+                    ctx.lineWidth = 4;
+                    ctx.strokeRect(x1, y1, width, height);
+
+                    // Draw label background
+                    ctx.fillStyle = "hsl(var(--primary))";
+                    const textWidth = ctx.measureText(label).width;
+                    ctx.fillRect(x1, y1 - 20, textWidth + 10, 20);
+
+                    // Draw label text
+                    ctx.fillStyle = "hsl(var(--primary-foreground))";
+                    ctx.font = "16px Arial";
+                    ctx.fillText(label, x1 + 5, y1 - 5);
+                });
+            }
+        }
+        animationFrameId = requestAnimationFrame(renderDetections);
+    };
+
+    renderDetections();
+
+    return () => {
+        cancelAnimationFrame(animationFrameId);
+    };
+}, [detections]);
+
 
 
   return (
@@ -135,6 +203,12 @@ export default function CameraPage() {
                     ref={canvasRef}
                     className="absolute top-0 left-0 w-full h-full"
                 />
+                 {isDetecting && (
+                    <div className="absolute bottom-2 right-2 flex items-center gap-2 bg-background/80 p-2 rounded-md">
+                        <Loader2 className="h-4 w-4 animate-spin text-primary" />
+                        <span className="text-xs text-primary">Detecting...</span>
+                    </div>
+                 )}
               </div>
 
             </CardContent>
