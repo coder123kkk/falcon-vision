@@ -1,8 +1,10 @@
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Rocket } from "lucide-react";
+import { Rocket, Video } from "lucide-react";
 import PredictTab from "@/components/predict-tab";
 import TrainTab from "@/components/train-tab";
+import Link from "next/link";
+import { Button } from "@/components/ui/button";
 
 export default function Home() {
   return (
@@ -21,6 +23,14 @@ export default function Home() {
         </header>
 
         <main>
+          <div className="flex justify-center mb-4">
+            <Button asChild>
+                <Link href="/camera">
+                    <Video className="mr-2 h-5 w-5" />
+                    Go to Live Detection
+                </Link>
+            </Button>
+          </div>
           <Tabs defaultValue="predict" className="w-full">
             <TabsList className="grid w-full grid-cols-2">
               <TabsTrigger value="predict">Predict</TabsTrigger>
