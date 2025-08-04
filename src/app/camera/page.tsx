@@ -1,150 +1,206 @@
-// @/app/page.tsx
 "use client";
 
-import { useState } from "react";
-import Image from "next/image";
+import { useState, useRef, useEffect, useCallback } from "react";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { useToast } from "@/hooks/use-toast";
-import { Loader2, ScanSearch, Rocket } from "lucide-react";
-import FileUploadArea from "@/components/file-upload-area";
-import { describeImage } from "@/ai/flows/describe-image-flow";
+import { Loader2, Camera, Scan, ArrowLeft } from "lucide-react";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { detectObjects, DetectedObject } from "@/ai/flows/detect-objects-flow";
+import Link from "next/link";
+import { cn } from "@/lib/utils";
 
-export default function Home() {
-  const [file, setFile] = useState<File | null>(null);
-  const [fileDataUri, setFileDataUri] = useState<string | null>(null);
-  const [description, setDescription] = useState<string>("");
-  const [isLoading, setIsLoading] = useState(false);
+export default function CameraPage() {
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const [isDetecting, setIsDetecting] = useState(false);
+  const [hasCameraPermission, setHasCameraPermission] = useState<boolean | null>(null);
+  const [detectedObjects, setDetectedObjects] = useState<DetectedObject[]>([]);
   const { toast } = useToast();
+  const detectionInterval = useRef<NodeJS.Timeout>();
 
-  const handleFileChange = (files: File[]) => {
-    const selectedFile = files[0] || null;
-    setFile(selectedFile);
-    setDescription("");
-
-    if (selectedFile) {
-      const reader = new FileReader();
-      reader.onload = (e) => {
-        setFileDataUri(e.target?.result as string);
-      };
-      reader.readAsDataURL(selectedFile);
-    } else {
-      setFileDataUri(null);
-    }
-  };
-  
-  const handleDescribe = async () => {
-    if (!fileDataUri) {
-      toast({
-        title: "No file selected",
-        description: "Please upload an image to describe.",
-        variant: "destructive",
-      });
-      return;
-    }
-
-    setIsLoading(true);
-    setDescription("");
-
-    try {
-      const result = await describeImage({ photoDataUri: fileDataUri });
-      if (result.description) {
-        setDescription(result.description);
+  useEffect(() => {
+    async function getCameraPermission() {
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } });
+        if (videoRef.current) {
+          videoRef.current.srcObject = stream;
+        }
+        setHasCameraPermission(true);
+      } catch (error) {
+        console.error("Error accessing camera:", error);
+        setHasCameraPermission(false);
         toast({
-          title: "Description Complete",
-          description: "Image analysis finished successfully.",
-        });
-      } else {
-         toast({
-          title: "Description Failed",
-          description: "Could not get a description for the image.",
           variant: "destructive",
+          title: "Camera Access Denied",
+          description: "Please enable camera permissions in your browser settings to use this feature.",
         });
       }
+    }
+
+    getCameraPermission();
+    
+    return () => {
+        if(detectionInterval.current) {
+            clearInterval(detectionInterval.current);
+        }
+    }
+  }, [toast]);
+
+  const drawDetections = useCallback((objects: DetectedObject[]) => {
+    const canvas = canvasRef.current;
+    const video = videoRef.current;
+    if (!canvas || !video) return;
+
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    
+    canvas.width = video.videoWidth;
+    canvas.height = video.videoHeight;
+
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+    objects.forEach(obj => {
+      const { box, label } = obj;
+      const [yMin, xMin, yMax, xMax] = box;
+      
+      const x = xMin * canvas.width;
+      const y = yMin * canvas.height;
+      const width = (xMax - xMin) * canvas.width;
+      const height = (yMax - yMin) * canvas.height;
+
+      ctx.strokeStyle = "#BE4CD3";
+      ctx.lineWidth = 4;
+      ctx.strokeRect(x, y, width, height);
+
+      ctx.fillStyle = "#BE4CD3";
+      ctx.font = "18px Arial";
+      ctx.textBaseline = "top";
+      const text = `${label}`;
+      const textWidth = ctx.measureText(text).width;
+      ctx.fillRect(x, y, textWidth + 8, 24);
+      ctx.fillStyle = "#FFFFFF";
+      ctx.fillText(text, x + 4, y + 4);
+    });
+  }, []);
+
+  useEffect(() => {
+    if(detectedObjects.length > 0){
+        drawDetections(detectedObjects);
+    }
+  }, [detectedObjects, drawDetections]);
+  
+  const captureAndDetect = useCallback(async () => {
+    if (!videoRef.current || !canvasRef.current || isDetecting) return;
+
+    const video = videoRef.current;
+    const canvas = document.createElement('canvas');
+    canvas.width = video.videoWidth;
+    canvas.height = video.videoHeight;
+    const ctx = canvas.getContext('2d');
+    
+    if(!ctx) return;
+    
+    ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+    const dataUri = canvas.toDataURL('image/jpeg');
+
+    setIsDetecting(true);
+
+    try {
+      const result = await detectObjects({ photoDataUri: dataUri });
+      if (result.objects) {
+        setDetectedObjects(result.objects);
+        drawDetections(result.objects);
+      }
     } catch (error) {
-      console.error("Description error:", error);
+      console.error("Detection error:", error);
       toast({
-        title: "An Unexpected Error Occurred",
-        description: "Please try again later.",
+        title: "Detection Error",
+        description: "Could not analyze the camera frame.",
         variant: "destructive",
       });
+      // Stop detecting on error
+      if(detectionInterval.current) clearInterval(detectionInterval.current);
+      setIsDetecting(false);
     } finally {
-      setIsLoading(false);
+      setIsDetecting(false);
     }
-  };
+  }, [isDetecting, drawDetections, toast]);
+  
+  const toggleDetection = () => {
+      if(detectionInterval.current) {
+          clearInterval(detectionInterval.current)
+          detectionInterval.current = undefined;
+          // Clear boxes when stopping
+          const canvas = canvasRef.current;
+          if(canvas) {
+            const ctx = canvas.getContext("2d");
+            if(ctx) ctx.clearRect(0,0,canvas.width, canvas.height);
+          }
+      } else {
+          setDetectedObjects([]);
+          detectionInterval.current = setInterval(captureAndDetect, 1000); // run every second
+      }
+  }
 
   return (
-    <div className="flex flex-col items-center justify-center min-h-screen bg-background p-4 sm:p-6 lg:p-8">
-      <div className="w-full max-w-2xl mx-auto">
-        <header className="text-center mb-8">
-          <div className="inline-flex items-center gap-3 mb-2">
-            <Rocket className="w-8 h-8 text-primary" />
-            <h1 className="text-4xl font-bold tracking-tight text-foreground">
-              Falcon Vision
-            </h1>
-          </div>
-          <p className="text-muted-foreground max-w-2xl mx-auto">
-            Upload an image and get a textual description of its content.
-          </p>
+    <div className="flex flex-col items-center justify-center min-h-screen bg-background p-4">
+      <div className="w-full max-w-4xl mx-auto">
+        <header className="text-center mb-6">
+            <div className="flex items-center justify-center gap-3 mb-2 relative">
+                <Link href="/" className="absolute left-0">
+                    <Button variant="outline" size="icon">
+                        <ArrowLeft className="h-4 w-4"/>
+                        <span className="sr-only">Back to Home</span>
+                    </Button>
+                </Link>
+                <Camera className="w-8 h-8 text-primary" />
+                <h1 className="text-4xl font-bold tracking-tight text-foreground">
+                  Live Object Detection
+                </h1>
+            </div>
+          <p className="text-muted-foreground">Point your camera at objects to see them get detected in real-time.</p>
         </header>
 
-        <main className="space-y-6">
+        <main className="space-y-4">
           <Card>
-            <CardHeader>
-              <CardTitle>Upload Image</CardTitle>
-              <CardDescription>Select an image file to analyze.</CardDescription>
-            </CardHeader>
-            <CardContent>
-              <FileUploadArea onFilesChange={handleFileChange} disabled={isLoading} label="Upload Image (.jpg/.png)" />
+            <CardContent className="p-2">
+              <div className="relative aspect-video rounded-md overflow-hidden border bg-black">
+                <video ref={videoRef} className="w-full h-full" autoPlay playsInline muted />
+                <canvas ref={canvasRef} className="absolute top-0 left-0 w-full h-full" />
+                {hasCameraPermission === false && (
+                    <div className="absolute inset-0 flex items-center justify-center bg-black/50">
+                        <Alert variant="destructive" className="w-auto">
+                          <AlertTitle>Camera Access Required</AlertTitle>
+                          <AlertDescription>
+                            Please allow camera access to use this feature.
+                          </AlertDescription>
+                        </Alert>
+                    </div>
+                )}
+                {hasCameraPermission === null && (
+                     <div className="absolute inset-0 flex items-center justify-center bg-black/50">
+                        <Loader2 className="h-8 w-8 animate-spin text-white" />
+                     </div>
+                )}
+              </div>
             </CardContent>
           </Card>
-          
+
           <div className="flex justify-center">
-            <Button onClick={handleDescribe} disabled={isLoading || !file} size="lg">
-              {isLoading ? (
+            <Button onClick={toggleDetection} disabled={isDetecting || hasCameraPermission !== true} size="lg">
+              {isDetecting ? (
                 <>
                   <Loader2 className="mr-2 h-5 w-5 animate-spin" />
-                  Analyzing...
+                  Detecting...
                 </>
               ) : (
-                <>
-                  <ScanSearch className="mr-2 h-5 w-5" />
-                  Describe Image
-                </>
+                 <>
+                  <Scan className="mr-2 h-5 w-5" />
+                  {detectionInterval.current ? 'Stop Detection' : 'Start Detection'}
+                 </>
               )}
             </Button>
           </div>
-
-          {fileDataUri && !isLoading && (
-            <Card>
-                <CardHeader>
-                    <CardTitle>Uploaded Image</CardTitle>
-                </CardHeader>
-                <CardContent>
-                     <div className="relative aspect-video rounded-md overflow-hidden border">
-                        <Image src={fileDataUri} alt="Uploaded preview" layout="fill" objectFit="contain" />
-                     </div>
-                </CardContent>
-            </Card>
-          )}
-
-          {isLoading && (
-             <div className="text-center text-muted-foreground flex items-center justify-center gap-2 p-8">
-                <Loader2 className="h-5 w-5 animate-spin" />
-                <span>Analyzing image...</span>
-             </div>
-          )}
-
-          {description && (
-            <Card>
-              <CardHeader>
-                <CardTitle>Description</CardTitle>
-              </CardHeader>
-              <CardContent>
-                <p className="text-lg">{description}</p>
-              </CardContent>
-            </Card>
-          )}
         </main>
       </div>
     </div>
