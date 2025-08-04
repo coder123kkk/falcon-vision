@@ -5,9 +5,10 @@ import { Button } from "@/components/ui/button";
 import { useToast } from "@/hooks/use-toast";
 import { Loader2, Camera, Scan, ArrowLeft } from "lucide-react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
-import { detectObjects, DetectedObject } from "@/ai/flows/detect-objects-flow";
+import { detectObjects } from "@/ai/flows/detect-objects-flow";
+import type { DetectedObject } from "@/ai/schemas/detection";
 import Link from "next/link";
-import { cn } from "@/lib/utils";
+import { Card, CardContent } from "@/components/ui/card";
 
 export default function CameraPage() {
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -90,7 +91,7 @@ export default function CameraPage() {
   }, [detectedObjects, drawDetections]);
   
   const captureAndDetect = useCallback(async () => {
-    if (!videoRef.current || !canvasRef.current || isDetecting) return;
+    if (!videoRef.current || !canvasRef.current) return;
 
     const video = videoRef.current;
     const canvas = document.createElement('canvas');
@@ -103,8 +104,6 @@ export default function CameraPage() {
     ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
     const dataUri = canvas.toDataURL('image/jpeg');
 
-    setIsDetecting(true);
-
     try {
       const result = await detectObjects({ photoDataUri: dataUri });
       if (result.objects) {
@@ -113,23 +112,17 @@ export default function CameraPage() {
       }
     } catch (error) {
       console.error("Detection error:", error);
-      toast({
-        title: "Detection Error",
-        description: "Could not analyze the camera frame.",
-        variant: "destructive",
-      });
-      // Stop detecting on error
-      if(detectionInterval.current) clearInterval(detectionInterval.current);
-      setIsDetecting(false);
-    } finally {
-      setIsDetecting(false);
+      // Don't toast every frame
     }
-  }, [isDetecting, drawDetections, toast]);
+  }, [drawDetections]);
   
   const toggleDetection = () => {
-      if(detectionInterval.current) {
-          clearInterval(detectionInterval.current)
-          detectionInterval.current = undefined;
+      if(isDetecting) {
+          setIsDetecting(false);
+          if(detectionInterval.current) {
+              clearInterval(detectionInterval.current)
+              detectionInterval.current = undefined;
+          }
           // Clear boxes when stopping
           const canvas = canvasRef.current;
           if(canvas) {
@@ -137,6 +130,7 @@ export default function CameraPage() {
             if(ctx) ctx.clearRect(0,0,canvas.width, canvas.height);
           }
       } else {
+          setIsDetecting(true);
           setDetectedObjects([]);
           detectionInterval.current = setInterval(captureAndDetect, 1000); // run every second
       }
@@ -187,7 +181,7 @@ export default function CameraPage() {
           </Card>
 
           <div className="flex justify-center">
-            <Button onClick={toggleDetection} disabled={isDetecting || hasCameraPermission !== true} size="lg">
+            <Button onClick={toggleDetection} disabled={hasCameraPermission !== true} size="lg">
               {isDetecting ? (
                 <>
                   <Loader2 className="mr-2 h-5 w-5 animate-spin" />
